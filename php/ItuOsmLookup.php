@@ -1,0 +1,146 @@
+<?php
+declare(strict_types=1);
+
+namespace ItuOsm;
+
+// 6-character Maidenhead locator -> ITU zone number(s), read from itu_osm.bin (format: README.md).
+// One lookup reads one row index entry and one row (~25 runs); the combination table is loaded on first use.
+final class ItuOsmLookup
+{
+    /** @var resource */
+    private $fh;
+    private int $rows;
+    private int $nCombos;
+    private int $comboOff;
+    private int $rowsOff;
+    /** @var array<int, list<int>>|null */
+    private ?array $combos = null;
+
+    public function __construct(string $file)
+    {
+        $fh = @fopen($file, 'rb');
+        if ($fh === false) {
+            throw new \RuntimeException('cannot open ' . $file);
+        }
+        $h = (string) fread($fh, 24);
+        if (strlen($h) !== 24 || substr($h, 0, 8) !== 'QRA6RLE1') {
+            fclose($fh);
+            throw new \RuntimeException('not a QRA6RLE1 file: ' . $file);
+        }
+        $v = unpack('Vrows/Vcombos/Vcoff/Vroff', substr($h, 8));
+        $this->fh = $fh;
+        $this->rows = (int) $v['rows'];
+        $this->nCombos = (int) $v['combos'];
+        $this->comboOff = (int) $v['coff'];
+        $this->rowsOff = (int) $v['roff'];
+    }
+
+    private static function varint(string $s, int &$p): int
+    {
+        $v = 0;
+        $sh = 0;
+        do {
+            $b = ord($s[$p++]);
+            $v |= ($b & 127) << $sh;
+            $sh += 7;
+        } while ($b >= 128);
+        return $v;
+    }
+
+    private function loadCombos(): void
+    {
+        fseek($this->fh, $this->comboOff);
+        $s = (string) stream_get_contents($this->fh);
+        $p = 0;
+        $this->combos = [];
+        for ($i = 1; $i <= $this->nCombos; $i++) {
+            $n = self::varint($s, $p);
+            $c = [];
+            for ($k = 0; $k < $n; $k++) {
+                $c[] = self::varint($s, $p);
+            }
+            $this->combos[$i] = $c;
+        }
+    }
+
+    private static ?self $shared = null;
+    private static bool $sharedTried = false;
+
+    /** the instance over ../data/itu_osm.bin, or null when the file is missing / unreadable */
+    public static function shared(): ?self
+    {
+        if (!self::$sharedTried) {
+            self::$sharedTried = true;
+            try {
+                self::$shared = new self(__DIR__ . '/../data/itu_osm.bin');
+            } catch (\Throwable $e) {
+                self::$shared = null;
+            }
+        }
+        return self::$shared;
+    }
+
+    /**
+     * Is the locator (6, 8 or 10 characters; the first 6 count) inside the ITU zone?
+     * true / false, or null when it cannot be checked (no itu_osm.bin) -- callers then do not block.
+     */
+    public static function inZone(string $locator, string $zone): ?bool
+    {
+        $q = self::shared();
+        if ($q === null) {
+            return null;
+        }
+        $zone = trim($zone);
+        if ($zone === '' || !ctype_digit($zone)) {
+            return false;
+        }
+        return in_array((int) $zone, $q->lookup(substr(strtoupper(trim($locator)), 0, 6)), true);
+    }
+
+    /** @return array{0:int,1:int}|null */
+    public static function cellXY(string $loc): ?array
+    {
+        $l = strtoupper(trim($loc));
+        if (preg_match('/^[A-R]{2}[0-9]{2}[A-X]{2}$/', $l) !== 1) {
+            return null;
+        }
+        return [(ord($l[0]) - 65) * 240 + (int) $l[2] * 24 + ord($l[4]) - 65,
+                (ord($l[1]) - 65) * 240 + (int) $l[3] * 24 + ord($l[5]) - 65];
+    }
+
+    /** ITU zones of the 6-char cell; [] = invalid. @return list<int> */
+    public function lookup(string $loc): array
+    {
+        $c = self::cellXY($loc);
+        if ($c === null || $c[1] >= $this->rows) {
+            return [];
+        }
+        [$x, $y] = $c;
+        fseek($this->fh, 24 + 4 * $y);
+        $se = unpack('Va/Vb', (string) fread($this->fh, 8));
+        if ($se['b'] <= $se['a']) {
+            return [];
+        }
+        fseek($this->fh, $this->rowsOff + $se['a']);
+        $s = (string) fread($this->fh, $se['b'] - $se['a']);
+        $p = 0;
+        $n = self::varint($s, $p);
+        $pos = 0;
+        for ($i = 0; $i < $n; $i++) {
+            $pos += self::varint($s, $p);
+            $len = self::varint($s, $p);
+            $cid = self::varint($s, $p);
+            if ($x < $pos) {
+                return [];
+            }
+            if ($x < $pos + $len) {
+                if ($this->combos === null) {
+                    $this->loadCombos();
+                }
+                return $this->combos[$cid] ?? [];
+            }
+            $pos += $len;
+        }
+        return [];
+    }
+}

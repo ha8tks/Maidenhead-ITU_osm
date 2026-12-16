@@ -1,0 +1,98 @@
+# Maidenhead-ITU_osm — Maidenhead locator → ITU zone
+
+Which ITU zone (or zones) does a 6-character Maidenhead locator square belong to?
+This repository answers that for every cell of the world (land and sea), for the 90 ITU zones: where the official ITU line cuts through a province it is kept, elsewhere the zone border follows the OpenStreetMap border; straight lines at sea.
+Map of the zones: <https://www.ha8tks.hu/terkep/zonak4.html>.
+
+| File | What it is |
+|---|---|
+| `data/itu_osm.bin` | world raster, run-length coded, **385 KB** — the fast lookup |
+| `data/itu_osm.dat` | the same, one text line per zone (locator ranges), 404 KB |
+| `lists/<zone>.txt` | the source lists: every 6-character cell of the zone, one per line |
+| `php/ItuOsmLookup.php` | reader for `itu_osm.bin` (PHP 7.4+) |
+| `php/lookup.php` | demo page / JSON service over the reader |
+| `python/itu_osm.py` | reader for `itu_osm.bin` (Python 3, no dependencies) |
+| `js/qra6rle.js` | reader for the browser / Node.js |
+| `demo/index.html` | demo page (HTML + JavaScript, no server code) |
+
+Numbers: 90 zones, all 18,662,400 cells of the world, 18,707,056 cell–zone memberships,
+279 different zone combinations (a border cell belongs to every zone it touches).
+
+## Usage
+
+```python
+from itu_osm import ItuOsm
+q = ItuOsm('data/itu_osm.bin')
+q.lookup('JN97KM')   # [28]   Hungary
+q.lookup('FN31PR')   # [8]    New York
+q.lookup('IM12NP')   # [36]   Madeira
+```
+
+```php
+require 'php/ItuOsmLookup.php';
+$q = new ItuOsm\ItuOsmLookup('data/itu_osm.bin');
+$q->lookup('JN97KM');                     // [28]
+ItuOsm\ItuOsmLookup::inZone('JN97KM', '28');   // true
+```
+
+```js
+const q = await Qra6Rle.load('data/itu_osm.bin');
+q.lookup('JN97KM');   // [28]
+```
+
+8- and 10-character locators work too; the first 6 characters count.
+
+## How the lists were made
+
+1. **Zones**: the 90 ITU zones: where the official ITU line cuts through a province it is kept, elsewhere the zone border follows the OpenStreetMap border; straight lines at sea. Islands far from their country (≥ ~100 km) are in the zone of their own
+   location where the list says so (e.g. Madeira, Andaman & Nicobar Is., Socotra).
+2. **Cells**: a 6-character cell (2.5′ × 5′) belongs to every zone it overlaps (border cells: several zones).
+   
+
+## itu_osm.bin format
+
+Little endian. The world is 4320 × 4320 cells; `x` = column (longitude), `y` = row (latitude):
+
+```
+x = (L0-'A')*240 + D2*24 + (L4-'A')        locator L0 L1 D2 D3 L4 L5
+y = (L1-'A')*240 + D3*24 + (L5-'A')
+```
+
+```
+0   'QRA6RLE1'                      8 bytes
+8   uint32 rows (4320), uint32 combos, uint32 combo_offset, uint32 rows_offset
+24  uint32 row_start[rows + 1]      relative to rows_offset
+rows_offset:  per row: varint nruns, then nruns × (varint skip, varint len, varint combo)
+              skip = empty cells before the run, counted from the end of the previous run
+combo_offset: per combo id 1..combos: varint n, n × varint zone
+```
+
+Varints are LEB128 (7 bits per byte, high bit = more). A lookup reads one `row_start` pair and one row.
+
+## itu_osm.dat format
+
+One line per zone (`#` = comment):
+
+```
+<zone>:[<block>, <block>, ...]
+```
+
+A block is a 4-character square (`JN86`: the whole square), a range of whole squares (`JN86-JN89`),
+a 6-character cell (`JN97XA`), or a square with its subsquares listed: `JN97[{MA-MX;NA-NF}]` —
+ranges of the last two letters, separated by `;`.
+
+## License
+
+* **Data** (`data/`, `lists/`): derived from OpenStreetMap, © OpenStreetMap contributors, available under the
+  [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). If you use it, credit
+  “© OpenStreetMap contributors”; a modified database you publish must stay under the ODbL.
+* **Code** (`php/`, `python/`, `js/`, `demo/`): MIT, see `LICENSE`.
+
+## Related
+
+* [Maidenhead-DXCC_osm](https://github.com/ha8tks/Maidenhead-DXCC_osm) — locator → DXCC entity
+* [Maidenhead-CQ_osm](https://github.com/ha8tks/Maidenhead-CQ_osm) — locator → CQ zone
+* [Maidenhead-ITU_osm](https://github.com/ha8tks/Maidenhead-ITU_osm) — locator → ITU zone
+* [Maidenhead_DXCC_CQ_ITU](https://github.com/ha8tks/Maidenhead_DXCC_CQ_ITU) — one demo page for all three
+
+Made by HA8TKS.
