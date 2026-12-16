@@ -1,5 +1,7 @@
 # Maidenhead-ITU_osm — Maidenhead locator → ITU zone
 
+**Live demo:** <https://ha8tks.github.io/Maidenhead-ITU_osm/demo/>
+
 Which ITU zone (or zones) does a 6-character Maidenhead locator square belong to?
 This repository answers that for every cell of the world (land and sea), for the 90 ITU zones: where the official ITU line cuts through a province it is kept, elsewhere the zone border follows the OpenStreetMap border; straight lines at sea.
 Map of the zones: <https://www.ha8tks.hu/terkep/zonak4.html>.
