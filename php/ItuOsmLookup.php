@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace ItuOsm;
 
-// 6-character Maidenhead locator -> ITU zone number(s), read from itu_osm.bin (format: README.md).
+// 2-, 4- or 6-character Maidenhead locator -> ITU zone number(s), read from itu_osm.bin (format: README.md).
 // One lookup reads one row index entry and one row (~25 runs); the combination table is loaded on first use.
 final class ItuOsmLookup
 {
@@ -97,6 +97,31 @@ final class ItuOsmLookup
         return in_array((int) $zone, $q->lookup(substr(strtoupper(trim($locator)), 0, 6)), true);
     }
 
+    /**
+     * The cell range [x0, x1, y0, y1] (x0 <= x < x1) of a 2-character field, a 4-character square or a 6-character
+     * cell (8 / 10 characters: the first 6 count); null when the locator is invalid.
+     * @return array{0:int,1:int,2:int,3:int}|null
+     */
+    public static function cellRange(string $loc): ?array
+    {
+        $l = strtoupper(trim($loc));
+        if (preg_match('/^[A-R]{2}$/', $l) === 1) {
+            $x = (ord($l[0]) - 65) * 240;
+            $y = (ord($l[1]) - 65) * 240;
+            return [$x, $x + 240, $y, $y + 240];
+        }
+        if (preg_match('/^[A-R]{2}[0-9]{2}$/', $l) === 1) {
+            $x = (ord($l[0]) - 65) * 240 + (int) $l[2] * 24;
+            $y = (ord($l[1]) - 65) * 240 + (int) $l[3] * 24;
+            return [$x, $x + 24, $y, $y + 24];
+        }
+        if (preg_match('/^[A-R]{2}[0-9]{2}[A-X]{2}(?:[0-9]{2}(?:[A-X]{2})?)?$/', $l) !== 1) {
+            return null;
+        }
+        $c = self::cellXY(substr($l, 0, 6));
+        return [$c[0], $c[0] + 1, $c[1], $c[1] + 1];
+    }
+
     /** @return array{0:int,1:int}|null */
     public static function cellXY(string $loc): ?array
     {
@@ -108,39 +133,53 @@ final class ItuOsmLookup
                 (ord($l[1]) - 65) * 240 + (int) $l[3] * 24 + ord($l[5]) - 65];
     }
 
-    /** ITU zones of the 6-char cell; [] = invalid. @return list<int> */
+    /** codes of the field / square / cell (2, 4 or 6 characters; of 8 or 10 the first 6 count): every code whose
+     *  area it overlaps, sorted; [] = none / invalid. @return list<int> */
     public function lookup(string $loc): array
     {
-        $c = self::cellXY($loc);
-        if ($c === null || $c[1] >= $this->rows) {
+        $r = self::cellRange($loc);
+        if ($r === null) {
             return [];
         }
-        [$x, $y] = $c;
-        fseek($this->fh, 24 + 4 * $y);
-        $se = unpack('Va/Vb', (string) fread($this->fh, 8));
-        if ($se['b'] <= $se['a']) {
+        [$x0, $x1, $y0, $y1] = $r;
+        $y1 = min($y1, $this->rows);
+        if ($y0 >= $y1) {
             return [];
         }
-        fseek($this->fh, $this->rowsOff + $se['a']);
-        $s = (string) fread($this->fh, $se['b'] - $se['a']);
-        $p = 0;
-        $n = self::varint($s, $p);
-        $pos = 0;
-        for ($i = 0; $i < $n; $i++) {
-            $pos += self::varint($s, $p);
-            $len = self::varint($s, $p);
-            $cid = self::varint($s, $p);
-            if ($x < $pos) {
-                return [];
+        fseek($this->fh, 24 + 4 * $y0);
+        $st = array_values(unpack('V*', (string) fread($this->fh, 4 * ($y1 - $y0 + 1))));
+        $out = [];
+        for ($y = $y0; $y < $y1; $y++) {
+            $a = $st[$y - $y0];
+            $e = $st[$y - $y0 + 1];
+            if ($e <= $a) {
+                continue;
             }
-            if ($x < $pos + $len) {
-                if ($this->combos === null) {
-                    $this->loadCombos();
+            fseek($this->fh, $this->rowsOff + $a);
+            $s = (string) fread($this->fh, $e - $a);
+            $p = 0;
+            $n = self::varint($s, $p);
+            $pos = 0;
+            for ($i = 0; $i < $n; $i++) {
+                $pos += self::varint($s, $p);
+                $len = self::varint($s, $p);
+                $cid = self::varint($s, $p);
+                if ($pos >= $x1) {
+                    break;
                 }
-                return $this->combos[$cid] ?? [];
+                if ($pos + $len > $x0) {
+                    if ($this->combos === null) {
+                        $this->loadCombos();
+                    }
+                    foreach ($this->combos[$cid] ?? [] as $c) {
+                        $out[$c] = true;
+                    }
+                }
+                $pos += $len;
             }
-            $pos += $len;
         }
-        return [];
+        $out = array_keys($out);
+        sort($out);
+        return $out;
     }
 }

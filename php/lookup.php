@@ -9,8 +9,8 @@ $in = isset($_REQUEST['loc']) ? (string) $_REQUEST['loc'] : '';
 $locs = array_slice(array_values(array_filter(preg_split('/[\s,;]+/', strtoupper(trim($in))) ?: [])), 0, 500);
 $res = [];
 foreach ($locs as $l) {
-    $ok = ItuOsm\ItuOsmLookup::cellXY(substr($l, 0, 6)) !== null;
-    $res[] = ['locator' => $l, 'valid' => $ok, 'codes' => $ok ? $q->lookup(substr($l, 0, 6)) : []];
+    $ok = ItuOsm\ItuOsmLookup::cellRange($l) !== null;
+    $res[] = ['locator' => $l, 'valid' => $ok, 'codes' => $ok ? $q->lookup($l) : []];
 }
 if (($_REQUEST['format'] ?? '') === 'json') {
     header('Content-Type: application/json; charset=utf-8');
@@ -28,11 +28,11 @@ table{border-collapse:collapse;margin-top:16px;width:100%}th,td{border-bottom:1p
 th{background:#f4f4f4}.none{color:#1f6fb2}.bad{color:#b00}.multi{color:#a60;font-size:13px}</style></head>
 <body>
 <h2>Maidenhead locator → ITU zone</h2>
-<form method="get"><textarea name="loc" rows="3" placeholder="e.g. JN97MM" autofocus><?= h($in) ?></textarea><br>
+<form method="get"><textarea name="loc" rows="3" placeholder="e.g. JN, JN97 or JN97MM" autofocus><?= h($in) ?></textarea><br>
 <button type="submit">Look up</button></form>
 <?php if ($res): ?><table><tr><th>Locator</th><th>ITU zone</th></tr>
 <?php foreach ($res as $r): ?><tr><td><code><?= h($r['locator']) ?></code></td>
-<?php if (!$r['valid']): ?><td class="bad">invalid locator (6 characters, e.g. JN97MM)</td>
+<?php if (!$r['valid']): ?><td class="bad">invalid locator (2, 4 or 6 characters, e.g. JN, JN97, JN97MM)</td>
 <?php elseif (!$r['codes']): ?><td class="none">no zone</td>
 <?php else: ?><td><?= implode('<br>', array_map(function ($c) use ($names) { return h((string) $c); }, $r['codes'])) ?>
 <?php if (count($r['codes']) > 1): ?><div class="multi">border cell</div><?php endif; ?></td><?php endif; ?></tr>

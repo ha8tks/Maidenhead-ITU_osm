@@ -2,7 +2,7 @@
 
 **Live demo:** <https://ha8tks.github.io/Maidenhead-ITU_osm/demo/>
 
-Which ITU zone (or zones) does a 6-character Maidenhead locator square belong to?
+Which ITU zone (or zones) does a 2-, 4- or 6-character Maidenhead locator (field, square or cell) belong to?
 This repository answers that for every cell of the world (land and sea), for the 90 ITU zones: where the official ITU line cuts through a province it is kept, elsewhere the zone border follows the OpenStreetMap border; straight lines at sea.
 
 | File | What it is |
@@ -41,7 +41,8 @@ const q = await Qra6Rle.load('data/itu_osm.bin');
 q.lookup('JN97KM');   // [28]
 ```
 
-8- and 10-character locators work too; the first 6 characters count.
+2-character fields (`JN`) and 4-character squares (`JN97`) work too: the answer is every code the field or square
+overlaps. 8- and 10-character locators: the first 6 characters count.
 
 ## How the lists were made
 
@@ -78,7 +79,7 @@ One line per zone (`#` = comment):
 <zone>:[<block>, <block>, ...]
 ```
 
-A block is a 4-character square (`JN86`: the whole square), a range of whole squares (`JN86-JN89`),
+A block is a 2-character field (`NP`: all 100 squares of the field), a 4-character square (`JN86`: the whole square), a range of whole squares (`JN86-JN89`),
 a 6-character cell (`JN97XA`), or a square with its subsquares listed: `JN97[{MA-MX;NA-NF}]` —
 ranges of the last two letters, separated by `;`.
 

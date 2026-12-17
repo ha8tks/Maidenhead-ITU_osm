@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""6-character Maidenhead locator -> ITU zone number(s), read from itu_osm.bin (format: README.md).
+"""2-, 4- or 6-character Maidenhead locator -> ITU zone number(s), read from itu_osm.bin (format: README.md).
 
     from itu_osm import ItuOsm
     q = ItuOsm('data/itu_osm.bin')
+    q.lookup('JN')          # all codes of the 2-character field (several when a border crosses it)
     q.lookup('JN97KM')      # [28]
 
 Command line:  python itu_osm.py data/itu_osm.bin JN97KM KP00NH ...
@@ -48,30 +49,49 @@ class ItuOsm:
         return ((ord(l[0]) - 65) * 240 + int(l[2]) * 24 + ord(l[4]) - 65,
                 (ord(l[1]) - 65) * 240 + int(l[3]) * 24 + ord(l[5]) - 65)
 
-    def lookup(self, loc):
-        """ITU zones of the cell (6, 8 or 10 characters; the first 6 count); [] = invalid."""
-        c = self.cell_xy(loc)
-        if c is None or c[1] >= self.rows:
-            return []
-        x, y = c
-        a, e = self.row_start[y], self.row_start[y + 1]
-        if e <= a:
-            return []
-        p = self.roff + a
-        n, p = self._varint(p)
-        pos = 0
-        for _ in range(n):
-            skip, p = self._varint(p)
-            ln, p = self._varint(p)
-            cid, p = self._varint(p)
-            pos += skip
-            if x < pos:
-                return []
-            if x < pos + ln:
-                return list(self.combos[cid])
-            pos += ln
-        return []
+    @classmethod
+    def cell_range(cls, loc):
+        """(x0, x1, y0, y1) of a 2-character field, a 4-character square or a 6-character cell (8 / 10 characters:
+        the first 6 count), x0 <= x < x1; None when the locator is invalid."""
+        l = loc.strip().upper()
+        if len(l) in (2, 4) and 'A' <= l[0] <= 'R' and 'A' <= l[1] <= 'R' and (len(l) == 2 or l[2:4].isdigit()):
+            x, y = (ord(l[0]) - 65) * 240, (ord(l[1]) - 65) * 240
+            if len(l) == 2:
+                return x, x + 240, y, y + 240
+            x, y = x + int(l[2]) * 24, y + int(l[3]) * 24
+            return x, x + 24, y, y + 24
+        if len(l) not in (6, 8, 10) or (len(l) >= 8 and not l[6:8].isdigit()) or \
+                (len(l) == 10 and not ('A' <= l[8] <= 'X' and 'A' <= l[9] <= 'X')):
+            return None
+        c = cls.cell_xy(l)
+        return None if c is None else (c[0], c[0] + 1, c[1], c[1] + 1)
 
+    def lookup(self, loc):
+        """ITU zones of the field / square / cell (2, 4 or 6 characters; of 8 or 10 the first 6 count): every code whose
+        area it overlaps, sorted; [] = invalid."""
+        r = self.cell_range(loc)
+        if r is None:
+            return []
+        x0, x1, y0, y1 = r
+        out = set()
+        for y in range(y0, min(y1, self.rows)):
+            a, e = self.row_start[y], self.row_start[y + 1]
+            if e <= a:
+                continue
+            p = self.roff + a
+            n, p = self._varint(p)
+            pos = 0
+            for _ in range(n):
+                skip, p = self._varint(p)
+                ln, p = self._varint(p)
+                cid, p = self._varint(p)
+                pos += skip
+                if pos >= x1:
+                    break
+                if pos + ln > x0:
+                    out.update(self.combos[cid])
+                pos += ln
+        return sorted(out)
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
