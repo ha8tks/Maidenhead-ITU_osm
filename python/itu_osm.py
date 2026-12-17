@@ -10,16 +10,26 @@ Command line:  python itu_osm.py data/itu_osm.bin JN97KM KP00NH ...
 """
 import struct
 import sys
+import zlib
 
 
 class ItuOsm:
     def __init__(self, path):
         with open(path, 'rb') as f:
             self.b = f.read()
-        if self.b[:8] != b'QRA6RLE1':
-            raise ValueError('not a QRA6RLE1 file: %s' % path)
-        self.rows, ncombos, coff, self.roff = struct.unpack_from('<4I', self.b, 8)
-        self.row_start = struct.unpack_from('<%dI' % (self.rows + 1), self.b, 24)
+        magic = self.b[:8]
+        if magic == b'QRA6RLE1':
+            self.rows, ncombos, coff, self.roff = struct.unpack_from('<4I', self.b, 8)
+            self.row_start = struct.unpack_from('<%dI' % (self.rows + 1), self.b, 24)
+        elif magic == b'QRA6RLE2':   # row groups, raw-deflate compressed (format: README.md)
+            self.rows, ncombos, self.k, ng = struct.unpack_from('<4I', self.b, 8)
+            self.group_start = struct.unpack_from('<%dI' % (ng + 1), self.b, 24)
+            self.data_off = 24 + 4 * (ng + 1)
+            coff = self.data_off + self.group_start[ng]
+            self.roff = None
+        else:
+            raise ValueError('not a QRA6RLE file: %s' % path)
+        self.cache = {}
         self.combos = [()]
         p = coff
         for _ in range(ncombos):
@@ -30,15 +40,86 @@ class ItuOsm:
                 c.append(d)
             self.combos.append(tuple(c))
 
-    def _varint(self, p):
+    def _varint(self, p, b=None):
+        b = self.b if b is None else b
         v = s = 0
         while True:
-            x = self.b[p]
+            x = b[p]
             p += 1
             v |= (x & 127) << s
             s += 7
             if x < 128:
                 return v, p
+
+    def segments(self, y):
+        """row y as segments covering x = 0..4319: (east ends + 1, combo ids); combo 0 = no code"""
+        r = self.cache.get(y)
+        if r is not None:
+            return r
+        if self.roff is not None:   # QRA6RLE1
+            e, c, x = [], [], 0
+            a, z = self.row_start[y], self.row_start[y + 1]
+            if z > a:
+                n, p = self._varint(self.roff + a)
+                for _ in range(n):
+                    sk, p = self._varint(p)
+                    ln, p = self._varint(p)
+                    cid, p = self._varint(p)
+                    if sk:
+                        x += sk
+                        e.append(x)
+                        c.append(0)
+                    x += ln
+                    e.append(x)
+                    c.append(cid)
+            if x < 4320:
+                e.append(4320)
+                c.append(0)
+            r = (e, c)
+            self.cache[y] = r
+            return r
+        g = y // self.k   # QRA6RLE2: decode the whole group of the row
+        d = zlib.decompress(self.b[self.data_off + self.group_start[g]:self.data_off + self.group_start[g + 1]], -15)
+        p, prev = 0, None
+        for yy in range(g * self.k, min((g + 1) * self.k, self.rows)):
+            e, c = [], []
+            if prev is None:
+                n, p = self._varint(p, d)
+                x = 0
+                for _ in range(n):
+                    v, p = self._varint(p, d)
+                    x += v
+                    e.append(x)
+                    v, p = self._varint(p, d)
+                    c.append(v)
+            else:
+                op, p = self._varint(p, d)
+                if op == 3:
+                    e, c = prev
+                else:
+                    i = x = 0
+                    while op != 4:
+                        n, p = self._varint(p, d)
+                        if op == 0:
+                            for _ in range(n):
+                                z, p = self._varint(p, d)
+                                x = prev[0][i] + (-((z + 1) >> 1) if z & 1 else z >> 1)
+                                e.append(x)
+                                c.append(prev[1][i])
+                                i += 1
+                        elif op == 1:
+                            i += n
+                        else:
+                            for _ in range(n):
+                                v, p = self._varint(p, d)
+                                x += v
+                                e.append(x)
+                                v, p = self._varint(p, d)
+                                c.append(v)
+                        op, p = self._varint(p, d)
+            prev = (e, c)
+            self.cache[yy] = prev
+        return self.cache[y]
 
     @staticmethod
     def cell_xy(loc):
@@ -75,22 +156,14 @@ class ItuOsm:
         x0, x1, y0, y1 = r
         out = set()
         for y in range(y0, min(y1, self.rows)):
-            a, e = self.row_start[y], self.row_start[y + 1]
-            if e <= a:
-                continue
-            p = self.roff + a
-            n, p = self._varint(p)
-            pos = 0
-            for _ in range(n):
-                skip, p = self._varint(p)
-                ln, p = self._varint(p)
-                cid, p = self._varint(p)
-                pos += skip
-                if pos >= x1:
+            e, c = self.segments(y)
+            st = 0
+            for end, cid in zip(e, c):
+                if st >= x1:
                     break
-                if pos + ln > x0:
+                if end > x0 and cid:
                     out.update(self.combos[cid])
-                pos += ln
+                st = end
         return sorted(out)
 
 if __name__ == '__main__':

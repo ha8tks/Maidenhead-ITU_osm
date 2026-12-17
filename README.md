@@ -7,7 +7,7 @@ This repository answers that for every cell of the world (land and sea), for the
 
 | File | What it is |
 |---|---|
-| `data/itu_osm.bin` | world raster, run-length coded, **385 KB** — the fast lookup |
+| `data/itu_osm.bin` | world raster, run-length coded and compressed, **30 KB** — the fast lookup |
 | `data/itu_osm.dat` | the same, one text line per zone (locator rectangles), 170 KB |
 | `lists/<zone>.txt` | the source lists: every 6-character cell of the zone, one per line |
 | `php/ItuOsmLookup.php` | reader for `itu_osm.bin` (PHP 7.4+) |
@@ -84,15 +84,27 @@ y = (L1-'A')*240 + D3*24 + (L5-'A')
 ```
 
 ```
-0   'QRA6RLE1'                      8 bytes
-8   uint32 rows (4320), uint32 combos, uint32 combo_offset, uint32 rows_offset
-24  uint32 row_start[rows + 1]      relative to rows_offset
-rows_offset:  per row: varint nruns, then nruns × (varint skip, varint len, varint combo)
-              skip = empty cells before the run, counted from the end of the previous run
-combo_offset: per combo id 1..combos: varint n, n × varint zone
+0   'QRA6RLE2'                      8 bytes
+8   uint32 rows (4320), uint32 combos, uint32 K (rows per group, 64), uint32 groups
+24  uint32 group_start[groups + 1]  relative to D = 24 + 4*(groups + 1)
+D + group_start[g]:       group g (rows g*K .. g*K+K-1), raw deflate (zlib wbits -15)
+D + group_start[groups]:  per combo id 1..combos: varint n, n × varint zone
 ```
 
-Varints are LEB128 (7 bits per byte, high bit = more). A lookup reads one `row_start` pair and one row.
+A row is a list of segments (len, combo) covering x = 0..4319 west to east; combo 0 = no code.
+Inside an inflated group:
+
+```
+first row:    varint nseg, nseg × (varint len, varint combo)
+other rows:   varint 3 = the same as the row before; otherwise operations on the row before, ended by 4:
+                0 n  copy the next n segments, each followed by a zigzag varint: how far its east end moved
+                1 n  drop the next n segments
+                2 n  n new segments: n × (varint len, varint combo)
+```
+
+Varints are LEB128 (7 bits per byte, high bit = more); zigzag: 0, -1, 1, -2, … = 0, 1, 2, 3, ….
+A lookup inflates one group (a few KB) and walks its rows; the readers keep the decoded rows.
+The readers also open the older `QRA6RLE1` files (rows not compressed).
 
 ## itu_osm.dat format
 
