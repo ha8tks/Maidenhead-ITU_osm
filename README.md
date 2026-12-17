@@ -8,7 +8,7 @@ This repository answers that for every cell of the world (land and sea), for the
 | File | What it is |
 |---|---|
 | `data/itu_osm.bin` | world raster, run-length coded, **385 KB** — the fast lookup |
-| `data/itu_osm.dat` | the same, one text line per zone (locator ranges), 404 KB |
+| `data/itu_osm.dat` | the same, one text line per zone (locator rectangles), 170 KB |
 | `lists/<zone>.txt` | the source lists: every 6-character cell of the zone, one per line |
 | `php/ItuOsmLookup.php` | reader for `itu_osm.bin` (PHP 7.4+) |
 | `php/lookup.php` | demo page / JSON service over the reader |
@@ -79,9 +79,15 @@ One line per zone (`#` = comment):
 <zone>:[<block>, <block>, ...]
 ```
 
-A block is a 2-character field (`NP`: all 100 squares of the field), a 4-character square (`JN86`: the whole square), a range of whole squares (`JN86-JN89`),
-a 6-character cell (`JN97XA`), or a square with its subsquares listed: `JN97[{MA-MX;NA-NF}]` —
-ranges of the last two letters, separated by `;`.
+A block is one of:
+
+* `NP` — a whole 2-character field; `JN86` — a whole 4-character square; `JN97XA` — one 6-character cell;
+* `AA-RA`, `JN26-JN59` — a **rectangle** of whole fields / whole squares between its south-west and north-east
+  corner (first character: longitude, second: latitude): `JN26-JN59` = JN26..JN29, JN36..JN39, JN46..JN49, JN56..JN59;
+* `JN97[{AA-QX;RB-RX}]` — a square with its cells listed, as rectangles of the last two letters in the same way
+  (`AA-QX` = columns A..Q, rows A..X), separated by `;`.
+
+A cell on a border is listed in the line of every code it belongs to.
 
 ## License
 
