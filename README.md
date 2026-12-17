@@ -44,6 +44,29 @@ q.lookup('JN97KM');   // [28]
 2-character fields (`JN`) and 4-character squares (`JN97`) work too: the answer is every code the field or square
 overlaps. 8- and 10-character locators: the first 6 characters count.
 
+### Reading the .dat file instead
+
+The same answers come from the text file `data/itu_osm.dat` (readers: `python/qra_dat.py`, `php/QraDat.php`,
+`js/qradat.js`, identical in every repository). The file is read once (0.1–0.2 s) into rectangles of cells;
+a lookup then takes a few microseconds. The `.bin` readers are faster to open and need less memory.
+
+```python
+from qra_dat import QraDat
+q = QraDat('data/itu_osm.dat')
+q.lookup('JN97KM')   # [28]
+```
+
+```php
+require 'php/QraDat.php';
+$q = new QraDat('data/itu_osm.dat');
+$q->lookup('JN97KM');
+```
+
+```js
+const q = await QraDat.load('data/itu_osm.dat');
+q.lookup('JN97KM');
+```
+
 ## How the lists were made
 
 1. **Zones**: the 90 ITU zones: where the official ITU line cuts through a province it is kept, elsewhere the zone border follows the OpenStreetMap border; straight lines at sea. Islands far from their country (≥ ~100 km) are in the zone of their own
